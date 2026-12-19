@@ -221,8 +221,11 @@ impl Stabilization {
     /// The fill for the frame at `timestamp_us` (already rendered into `buffers.output`), from `neighbors`:
     /// (timestamp in µs, frame number, decoded input frame laid out like `buffers.input`), nearest first.
     /// Timestamps and frame numbers are the stabilization's own (after the frame offset and speed scaling).
+    /// `plane_index`: the plane of a planar format the buffers are (0 for luma or RGB), `max_value`: the largest pixel
+    /// value of the buffers (the pixel type's own if None)
     pub fn process_temporal_fill<T: PixelType>(&self, timestamp_us: i64, frame: Option<usize>, buffers: &mut Buffers,
-                                               neighbors: &[(i64, Option<usize>, &[u8])], settings: &TemporalFillSettings) -> bool {
+                                               neighbors: &[(i64, Option<usize>, &[u8])], settings: &TemporalFillSettings,
+                                               plane_index: i32, max_value: Option<f32>) -> bool {
         let frame_of = |ts: i64, f: Option<usize>| -> usize {
             match f {
                 Some(f) if self.compute_params.frame_times.is_none() => f,
@@ -230,7 +233,12 @@ impl Stabilization {
             }
         };
         let frame_t = frame_of(timestamp_us, frame);
-        let current = self.get_frame_transform_at::<T>(timestamp_us, Some(frame_t), buffers);
+        let mut current = self.get_frame_transform_at::<T>(timestamp_us, Some(frame_t), buffers);
+        // The fill works on the raw pixel values on the CPU, whatever the backend that rendered the frame normalizes to
+        let max_value = max_value.or(T::default_max_value()).unwrap_or(f32::MAX);
+        current.kernel_params.pixel_value_limit = max_value;
+        current.kernel_params.max_pixel_value = max_value;
+        current.kernel_params.plane_index = plane_index;
         let transforms = neighbors.iter().map(|(ts, f, _)| {
             self.get_frame_transform_with_view::<T>(*ts, Some(frame_of(*ts, *f)), buffers, Some((timestamp_us, frame_t)))
         }).collect::<Vec<_>>();

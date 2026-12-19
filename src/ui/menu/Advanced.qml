@@ -86,7 +86,7 @@ MenuItem {
         text: qsTr("Background mode");
         ComboBox {
             id: backgroundMode;
-            model: [QT_TRANSLATE_NOOP("Popup", "Solid color"), QT_TRANSLATE_NOOP("Popup", "Repeat edge pixels"), QT_TRANSLATE_NOOP("Popup", "Mirror edge pixels"), QT_TRANSLATE_NOOP("Popup", "Margin with feather")];
+            model: [QT_TRANSLATE_NOOP("Popup", "Solid color"), QT_TRANSLATE_NOOP("Popup", "Repeat edge pixels"), QT_TRANSLATE_NOOP("Popup", "Mirror edge pixels"), QT_TRANSLATE_NOOP("Popup", "Margin with feather"), QT_TRANSLATE_NOOP("Popup", "Fill from neighbouring frames")];
             font.pixelSize: 12 * dpiScale;
             width: parent.width;
             currentIndex: 0;

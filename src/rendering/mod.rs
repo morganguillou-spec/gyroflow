@@ -255,7 +255,8 @@ pub fn render<F, F2, F3>(stab: Arc<StabilizationManager>, progress: F, input_fil
     if cfg!(target_os = "android") {
         decoder_options.set("ndk_codec", "1");
     }
-    let gpu_decoding = stab.gpu_decoding.load(std::sync::atomic::Ordering::SeqCst);
+    // The temporal background fill works on frames in the CPU memory: decode on the CPU when it's on
+    let gpu_decoding = stab.gpu_decoding.load(std::sync::atomic::Ordering::SeqCst) && !stab.uses_temporal_fill();
     let mut proc = FfmpegProcessor::from_file(&input_file.url, gpu_decoding && gpu_decoder_index >= 0, gpu_decoder_index as usize, Some(decoder_options))?;
 
     let render_options_dict = render_options.get_encoder_options_dict();
@@ -538,6 +539,13 @@ pub fn render<F, F2, F3>(stab: Arc<StabilizationManager>, progress: F, input_fil
                     plane.init_size(org_sizes.0, org_sizes.1);
                     plane.set_compute_params(compute_params);
                     let render_globals = render_globals.clone();
+
+                    // Temporal background fill: the previous input frames of this plane (CPU copies), most recent last
+                    let use_temporal_fill = stab.uses_temporal_fill();
+                    let temporal_fill_settings = gyroflow_core::stabilization::temporal_fill::TemporalFillSettings::default();
+                    let mut history: std::collections::VecDeque<(i64, Vec<u8>)> = std::collections::VecDeque::new();
+                    const TEMPORAL_FILL_FRAMES: usize = 12;
+                    const TEMPORAL_FILL_MAX_US: i64 = 700_000;
                     $planes.push(Box::new(move |timestamp_us: i64, in_frame_data: &mut Video, out_frame_data: &mut Video, plane_index: usize, fill_with_background: bool| {
                         let mut g = render_globals.borrow_mut();
                         let wgpu_format = $t::wgpu_format().map(|x| x.0);
@@ -565,6 +573,22 @@ pub fn render<F, F2, F3>(stab: Arc<StabilizationManager>, progress: F, input_fil
                         }
                         if let Err(e) = plane.process_pixels::<$t>(timestamp_us, None, &mut buffers, Some(&transform)) {
                             ::log::error!("Failed to process pixels: {e:?}");
+                        }
+                        if use_temporal_fill {
+                            let current = if let gyroflow_core::gpu::BufferSource::Cpu { buffer } = &buffers.input.data { Some(buffer.to_vec()) } else { None };
+                            if let Some(current) = current {
+                                if !fill_with_background {
+                                    let neighbors = history.iter().rev()
+                                        .filter(|(ts, d)| d.len() == current.len() && (timestamp_us - *ts).abs() <= TEMPORAL_FILL_MAX_US && *ts != timestamp_us)
+                                        .map(|(ts, d)| (*ts, None, d.as_slice()))
+                                        .collect::<Vec<_>>();
+                                    if !neighbors.is_empty() {
+                                        plane.process_temporal_fill::<$t>(timestamp_us, None, &mut buffers, &neighbors, &temporal_fill_settings, plane_index as i32, Some($max_val));
+                                    }
+                                }
+                                history.push_back((timestamp_us, current));
+                                while history.len() > TEMPORAL_FILL_FRAMES { history.pop_front(); }
+                            }
                         }
                     }));
                 })*

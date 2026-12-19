@@ -1249,7 +1249,7 @@ impl StabilizationManager {
         let (ts_t, frame_t) = adjust(timestamp_us, frame);
         let nbs = neighbors.iter().map(|(ts, f, data)| { let (ts, f) = adjust(*ts, Some(*f)); (ts, f, *data) }).collect::<Vec<_>>();
         let undist = self.stabilization.try_read_for(std::time::Duration::from_millis(30000)).ok_or(GyroflowCoreError::Unknown)?;
-        undist.process_temporal_fill::<T>(ts_t, frame_t, buffers, &nbs, settings);
+        undist.process_temporal_fill::<T>(ts_t, frame_t, buffers, &nbs, settings, 0, None);
         Ok(ret)
     }
 

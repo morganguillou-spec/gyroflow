@@ -10,14 +10,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
+        # Fork (temporal-fill): Windows x64 only, to keep the builds short
         targets: [
-          { os: ubuntu-latest, type: linux },
-          { os: macos-15,      type: macos },
-          { os: macos-26,      type: macstore },
-          { os: windows-2022,  type: windows },
-          { os: windows-2022,  type: windows-arm },
-          { os: macos-26,      type: ios },
-          { os: windows-2022,  type: android }
+          { os: windows-2022,  type: windows }
         ]
     name: Gyroflow for ${{ matrix.targets.type }}
     runs-on: ${{ matrix.targets.os }}
