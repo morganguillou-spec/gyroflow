@@ -64,6 +64,11 @@ jobs:
           fi
           rm -rf mdk-stored
 
+      - name: Install unzip (Windows)
+        # setup-vulkan-sdk runs `unzip` in bash, which the Windows runner image no longer has
+        if: ${{ runner.os == 'Windows' }}
+        run: choco install unzip -y --no-progress
+
       - name: Prepare Vulkan SDK
         uses: johnnynunez/setup-vulkan-sdk@v1
         with:
