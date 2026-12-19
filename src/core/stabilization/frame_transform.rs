@@ -301,6 +301,19 @@ impl FrameTransform {
     }
 
     pub fn at_timestamp(params: &ComputeParams, timestamp_ms: f64, frame: usize) -> Self {
+        Self::at_timestamp_with_view(params, timestamp_ms, frame, None)
+    }
+
+    /// The transform of the source frame at `timestamp_ms` / `frame`, seen through the stabilized camera of another
+    /// frame (`view`: its timestamp in ms and its frame number). Everything that belongs to the picture (lens, rolling
+    /// shutter, IBIS/OIS, mesh, the camera's orientation for every row) comes from the source frame; everything that
+    /// defines the output (the stabilized orientation, the FOV and zoom, the keyframed output settings) comes from the
+    /// view. With `view: None` it's the regular transform. Used by the temporal background fill, which takes the part
+    /// of the output that the current frame doesn't cover from its neighbouring frames.
+    pub fn at_timestamp_with_view(params: &ComputeParams, timestamp_ms: f64, frame: usize, view: Option<(f64, usize)>) -> Self {
+        let (view_timestamp_ms, view_frame) = view.unwrap_or((timestamp_ms, frame));
+        let source_timestamp_ms = timestamp_ms;
+        let timestamp_ms = view_timestamp_ms; // the output settings below are the view's
         // ----------- Keyframes -----------
         let video_rotation = params.keyframes.value_at_video_timestamp(&KeyframeType::VideoRotation, timestamp_ms).unwrap_or(params.video_rotation);
         let background_margin = params.keyframes.value_at_video_timestamp(&KeyframeType::BackgroundMargin, timestamp_ms).unwrap_or(params.background_margin);
@@ -322,7 +335,7 @@ impl FrameTransform {
             field_limit,
             input_horizontal_stretch,
             input_vertical_stretch,
-            focal_length, _) = Self::get_lens_data_at_timestamp(params, timestamp_ms, params.framebuffer_inverted);
+            focal_length, _) = Self::get_lens_data_at_timestamp(params, source_timestamp_ms, params.framebuffer_inverted);
         let focal_scale = Self::effective_camera_matrix(params, frame, &mut camera_matrix);
         let focal_length = focal_length.map(|f| f * focal_scale);
         // ----------- Lens -----------
@@ -330,9 +343,9 @@ impl FrameTransform {
         // Focal length stabilization and lens breathing compensation: a uniform digital zoom (never above 1, so never
         // past the frame) on top of the adaptive zoom, see smoothing::focal_length. It's part of the applied zoom, so the
         // UI readout includes it too: the overlay then shows the true total zoom and the apparent focal length
-        let fl_compensation = crate::smoothing::focal_length::compensation_at(params, frame);
-        let mut fov = Self::get_fov(params, frame, true, timestamp_ms, false) * fl_compensation;
-        let mut ui_fov = Self::get_fov(params, frame, true, timestamp_ms, true) * fl_compensation;
+        let fl_compensation = crate::smoothing::focal_length::compensation_at(params, view_frame);
+        let mut fov = Self::get_fov(params, view_frame, true, timestamp_ms, false) * fl_compensation;
+        let mut ui_fov = Self::get_fov(params, view_frame, true, timestamp_ms, true) * fl_compensation;
         if let Some(adj) = params.lens.optimal_fov {
             if params.fovs.is_empty() {
                 fov *= adj;
@@ -355,10 +368,11 @@ impl FrameTransform {
         let mesh_data = file_metadata.mesh_correction.kernel_buffer(frame, params.distortion_model.uses_camera_mesh());
 
         // ----------- Rolling shutter correction -----------
-        let frame_readout_time = Self::get_frame_readout_time(&params, true, timestamp_ms, &file_metadata);
+        let frame_readout_time = Self::get_frame_readout_time(&params, true, source_timestamp_ms, &file_metadata);
 
         let row_readout_time = frame_readout_time / if params.frame_readout_direction.is_horizontal() { params.width } else { params.height } as f64;
-        let timestamp_ms = timestamp_ms + file_metadata.frame_time_offset(frame);
+        let view_timestamp_ms = timestamp_ms + file_metadata.frame_time_offset(view_frame);
+        let timestamp_ms = source_timestamp_ms + file_metadata.frame_time_offset(frame);
         let start_ts = timestamp_ms - (frame_readout_time / 2.0);
         // ----------- Rolling shutter correction -----------
 
@@ -379,8 +393,10 @@ impl FrameTransform {
 
         // The motion data of the frame's segment, for every row of it (`GyroSource::lookup_for_frame`)
         let lookup = gyro.lookup_for_frame(frame);
-        let quat1 = gyro.org_quat_at(timestamp_ms, &lookup).inverse();
-        let smoothed_quat1 = gyro.smoothed_quat_at(timestamp_ms, &lookup);
+        // The stabilized camera: the view's (the frame's own unless a view is given)
+        let view_lookup = if view_frame == frame { lookup.clone() } else { gyro.lookup_for_frame(view_frame) };
+        let quat1 = gyro.org_quat_at(view_timestamp_ms, &view_lookup).inverse();
+        let smoothed_quat1 = gyro.smoothed_quat_at(view_timestamp_ms, &view_lookup);
 
         // Only compute 1 matrix if not using rolling shutter correction
         let rows = if frame_readout_time.abs() > 0.0 { if params.frame_readout_direction.is_horizontal() { params.width } else { params.height } } else { 1 };
@@ -485,7 +501,7 @@ impl FrameTransform {
             matrices,
             kernel_params,
             fov: ui_fov,
-            minimal_fov: *params.minimal_fovs.get(frame).unwrap_or(&1.0),
+            minimal_fov: *params.minimal_fovs.get(view_frame).unwrap_or(&1.0),
             focal_length,
             mesh_data
         }

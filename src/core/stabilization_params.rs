@@ -14,6 +14,8 @@ pub enum BackgroundMode {
     RepeatPixels = 1,
     MirrorPixels = 2,
     MarginWithFeather = 3,
+    /// The part the frame doesn't cover comes from the neighbouring frames (`stabilization::temporal_fill`)
+    TemporalFill = 4,
 }
 impl From<i32> for BackgroundMode {
     fn from(v: i32) -> Self {
@@ -21,6 +23,7 @@ impl From<i32> for BackgroundMode {
             1 => Self::RepeatPixels,
             2 => Self::MirrorPixels,
             3 => Self::MarginWithFeather,
+            4 => Self::TemporalFill,
             _ => Self::SolidColor
         }
     }

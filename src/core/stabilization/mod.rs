@@ -13,6 +13,7 @@ use drawing::DrawCanvas;
 mod compute_params;
 mod frame_transform;
 mod cpu_undistort;
+pub mod temporal_fill;
 mod pixel_formats;
 // mod interpolation;
 pub mod distortion_models;
@@ -314,6 +315,12 @@ impl Stabilization {
     }
 
     pub fn get_frame_transform_at<T: PixelType>(&self, timestamp_us: i64, frame: Option<usize>, buffers: &Buffers) -> FrameTransform {
+        self.get_frame_transform_with_view::<T>(timestamp_us, frame, buffers, None)
+    }
+
+    /// [`Self::get_frame_transform_at`] of a frame seen through the stabilized camera of another one (`view`: its
+    /// timestamp in µs and frame number), see [`FrameTransform::at_timestamp_with_view`]
+    pub fn get_frame_transform_with_view<T: PixelType>(&self, timestamp_us: i64, frame: Option<usize>, buffers: &Buffers, view: Option<(i64, usize)>) -> FrameTransform {
         let timestamp_ms = (timestamp_us as f64) / 1000.0;
         // The frame the video presents at the time. A video whose frames aren't evenly spaced has it by its own frame
         // times, the only ones that give it (a frame number given with the time counts the frames as if they were)
@@ -322,7 +329,7 @@ impl Stabilization {
             _ => self.compute_params.frame_at_timestamp(timestamp_ms).max(0) as usize,
         };
 
-        let mut transform = FrameTransform::at_timestamp(&self.compute_params, timestamp_ms, frame);
+        let mut transform = FrameTransform::at_timestamp_with_view(&self.compute_params, timestamp_ms, frame, view.map(|(ts, f)| (ts as f64 / 1000.0, f)));
         transform.kernel_params.pixel_value_limit = T::default_max_value().unwrap_or(f32::MAX);
         transform.kernel_params.max_pixel_value = T::default_max_value().unwrap_or(1.0);
         // If the pixel format gets converted to normalized 0-1 float in shader

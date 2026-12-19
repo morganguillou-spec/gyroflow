@@ -1223,6 +1223,36 @@ impl StabilizationManager {
         }
     }
 
+    /// Is the background filled from the neighbouring frames? Then the renderer should call
+    /// [`Self::process_pixels_with_temporal_fill`] with the frames around the current one
+    pub fn uses_temporal_fill(&self) -> bool {
+        matches!(self.params.read().background_mode, stabilization_params::BackgroundMode::TemporalFill)
+    }
+
+    /// [`Self::process_pixels`], then the part of the output the frame doesn't cover is filled from `neighbors`:
+    /// (timestamp in µs, frame number, decoded input frame with the same layout as `buffers.input`), nearest in time
+    /// first. CPU buffers only (the fill is skipped on GPU buffers). See `stabilization::temporal_fill`.
+    pub fn process_pixels_with_temporal_fill<T: PixelType>(&self, timestamp_us: i64, frame: Option<usize>, buffers: &mut Buffers, neighbors: &[(i64, usize, &[u8])], settings: &stabilization::temporal_fill::TemporalFillSettings) -> Result<stabilization::ProcessedInfo, GyroflowCoreError> {
+        let ret = self.process_pixels::<T>(timestamp_us, frame, buffers)?;
+        if !self.uses_temporal_fill() || neighbors.is_empty() { return Ok(ret); }
+        if !matches!((&buffers.input.data, &buffers.output.data), (gpu::BufferSource::Cpu { .. }, gpu::BufferSource::Cpu { .. })) {
+            return Ok(ret);
+        }
+        // The same frame offset and speed scaling as `process_pixels`
+        let (offset, fps, fps_scale) = { let p = self.params.read(); (p.frame_offset, p.fps, p.fps_scale) };
+        let adjust = |ts: i64, f: Option<usize>| -> (i64, Option<usize>) {
+            let f = f.map(|x| (x as i32 + offset).max(0) as usize);
+            let mut ts = ts + (offset as f64 / fps * 1000000.0).round() as i64;
+            if let Some(s) = fps_scale { ts = (ts as f64 / s).round() as i64; }
+            (ts, f)
+        };
+        let (ts_t, frame_t) = adjust(timestamp_us, frame);
+        let nbs = neighbors.iter().map(|(ts, f, data)| { let (ts, f) = adjust(*ts, Some(*f)); (ts, f, *data) }).collect::<Vec<_>>();
+        let undist = self.stabilization.try_read_for(std::time::Duration::from_millis(30000)).ok_or(GyroflowCoreError::Unknown)?;
+        undist.process_temporal_fill::<T>(ts_t, frame_t, buffers, &nbs, settings);
+        Ok(ret)
+    }
+
     pub fn set_video_rotation(&self, v: f64) { self.params.write().video_rotation = v; self.invalidate_smoothing(); }
 
     pub fn trim_ranges(&self) -> Vec<(f64, f64)> { self.params.read().trim_ranges.clone() }
